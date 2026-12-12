@@ -115,6 +115,21 @@
 
 > Прежняя интерактивная терминальная (CLI) версия программы доступна в старых релизах — до [v0.2.3](https://github.com/Friskes/vpn-configurator/releases/tag/v0.2.3) включительно.
 
+### Linux
+
+1. Склонируйте репозиторий и перейдите в папку проекта:
+   ```bash
+   git clone https://github.com/Friskes/vpn-configurator.git
+   cd vpn-configurator
+   ```
+2. Запустите установочный скрипт:
+   ```bash
+   chmod +x install.sh
+   ./install.sh
+   ```
+
+Скрипт автоматически установит системные зависимости (`tk`, `kdialog`/`zenity`, шрифты с поддержкой кириллицы) для `pacman`, `apt`, `dnf` или `zypper`, создаст окружение `uv` на базе системного Python и добавит ярлык **VPN Configurator** в меню приложений.
+
 ### Из исходников (Python 3.12+)
 
 Проект использует [uv](https://docs.astral.sh/uv/) для управления зависимостями (установка: `pip install uv` или [по инструкции](https://docs.astral.sh/uv/getting-started/installation/)).
