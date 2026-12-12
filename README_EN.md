@@ -115,6 +115,21 @@ Each folder has an `all.txt` — the combined list: `DisallowedApps/` and `Exclu
 
 > The former interactive terminal (CLI) version of the program is available in older releases — up to [v0.2.3](https://github.com/Friskes/vpn-configurator/releases/tag/v0.2.3) inclusive.
 
+### Linux
+
+1. Clone the repository and enter the project directory:
+   ```bash
+   git clone https://github.com/Friskes/vpn-configurator.git
+   cd vpn-configurator
+   ```
+2. Run the installation script:
+   ```bash
+   chmod +x install.sh
+   ./install.sh
+   ```
+
+The script automatically installs system dependencies (`tk`, `kdialog`/`zenity`, fonts with Cyrillic support) for `pacman`, `apt`, `dnf`, or `zypper`, sets up a `uv` environment using the system Python, and adds a **VPN Configurator** desktop entry to your application menu.
+
 ### From source (Python 3.12+)
 
 The project uses [uv](https://docs.astral.sh/uv/) to manage dependencies (install it via `pip install uv` or the [official guide](https://docs.astral.sh/uv/getting-started/installation/)).

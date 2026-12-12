@@ -1,14 +1,53 @@
 """Графический интерфейс VPN Configurator (CustomTkinter): две функции, ru/en,
 drag & drop и редактируемый предпросмотр результата с подсветкой синтаксиса."""
 
+import locale
 import os
+import shutil
+import subprocess
+import sys
+
+IS_LINUX = sys.platform.startswith("linux")
+
+# --- ПАТЧ 1 (только Linux): UTF-8 локаль с поддержкой кириллицы ---
+if IS_LINUX:
+    for _loc in ("ru_RU.UTF-8", "ru_RU.utf8", "en_US.UTF-8", "C.UTF-8"):
+        try:
+            locale.setlocale(locale.LC_ALL, _loc)
+            os.environ["LANG"] = _loc
+            os.environ["LC_ALL"] = _loc
+            break
+        except locale.Error:
+            continue
+
 import re
+import tkinter as tk
 import tkinter.font as tkfont
 from collections.abc import Callable
 from pathlib import Path
 from tkinter import filedialog, messagebox
 
 import customtkinter as ctk
+
+# --- ПАТЧ 2 (только Linux): Замена урезанного Roboto на системный шрифт с кириллицей ---
+UI_FONT_LINUX = "Noto Sans"
+
+if IS_LINUX:
+    # Отключаем загрузку встроенного в CustomTkinter битого Roboto без кириллицы
+    ctk.FontManager.load_font = lambda *args, **kwargs: False
+    if "CTkFont" in ctk.ThemeManager.theme:
+        ctk.ThemeManager.theme["CTkFont"]["family"] = UI_FONT_LINUX
+
+if IS_LINUX and not getattr(ctk.CTkFont.__init__, "_is_patched", False):
+    _original_ctkfont_init = ctk.CTkFont.__init__
+
+    def _patched_ctkfont_init(self, family=None, *args, **kwargs):
+        if family in (None, "Roboto", "DejaVu Sans", "TkDefaultFont"):
+            family = UI_FONT_LINUX
+        _original_ctkfont_init(self, family=family, *args, **kwargs)
+
+    _patched_ctkfont_init._is_patched = True
+    ctk.CTkFont.__init__ = _patched_ctkfont_init
 
 from vpn_configurator import (
     ALL_TRAFFIC_IPS,
@@ -171,6 +210,52 @@ class Tooltip:
             self._window.destroy()
             self._window = None
 
+def _open_file_dialog(mode: str, multiple: bool = False, filetypes=None, initialfile: str = ""):
+    """На Windows — стандартный системный проводник через tkinter.filedialog.
+    На Linux — нативный диалог KDE (kdialog) или GTK (zenity) с откатом на Tk."""
+    if IS_LINUX:
+        start_dir = str(Path.home())
+        if shutil.which("kdialog"):
+            filter_str = "\n".join(f"{pat} | {desc}" for desc, pat in (filetypes or []))
+            if mode == "open":
+                cmd = ["kdialog", "--getopenfilename", str(Path(start_dir) / initialfile)]
+                if multiple:
+                    cmd.extend(["--multiple", "--separate-output"])
+                if filter_str:
+                    cmd.append(filter_str)
+                res = subprocess.run(cmd, capture_output=True, text=True)
+                if res.returncode != 0:
+                    return [] if multiple else ""
+                lines = [line.strip() for line in res.stdout.splitlines() if line.strip()]
+                return lines if multiple else (lines[0] if lines else "")
+
+            elif mode == "save":
+                cmd = ["kdialog", "--getsavefilename", str(Path(start_dir) / initialfile)]
+                if filter_str:
+                    cmd.append(filter_str)
+                res = subprocess.run(cmd, capture_output=True, text=True)
+                return res.stdout.strip() if res.returncode == 0 else ""
+
+        elif shutil.which("zenity"):
+            cmd = ["zenity", "--file-selection", f"--filename={Path(start_dir) / initialfile}"]
+            if mode == "save":
+                cmd.extend(["--save", "--confirm-overwrite"])
+            elif multiple:
+                cmd.extend(["--multiple", "--separator=\n"])
+            for desc, pat in (filetypes or []):
+                cmd.append(f"--file-filter={desc} | {pat}")
+            res = subprocess.run(cmd, capture_output=True, text=True)
+            if res.returncode != 0:
+                return [] if multiple else ""
+            lines = [line.strip() for line in res.stdout.splitlines() if line.strip()]
+            return lines if multiple else (lines[0] if lines else "")
+
+    # Стандартное поведение для Windows (и запасной вариант для Linux)
+    if mode == "open":
+        if multiple:
+            return filedialog.askopenfilenames(filetypes=filetypes or [])
+        return filedialog.askopenfilename(filetypes=filetypes or [])
+    return filedialog.asksaveasfilename(filetypes=filetypes or [], initialfile=initialfile)
 
 class FilePickerRow(ctk.CTkFrame):
     """Подпись, поле пути и кнопка выбора файла; drag & drop опционален.
@@ -244,13 +329,18 @@ class FilePickerRow(ctk.CTkFrame):
     def browse(self) -> None:
         options = self.dialog_options()
         if self.mode == "open":
-            path = filedialog.askopenfilename(filetypes=options.get("filetypes", []))
+            path = _open_file_dialog("open", multiple=False, filetypes=options.get("filetypes", []))
         else:
-            path = filedialog.asksaveasfilename(**options)
+            path = _open_file_dialog(
+                "save",
+                filetypes=options.get("filetypes", []),
+                initialfile=options.get("initialfile", ""),
+            )
         if path:
             self.set(path)
             if self.mode == "save":
                 self.dialog_confirmed_path = path
+
 
     def set(self, path: str) -> None:
         self.entry.delete(0, "end")
@@ -334,7 +424,7 @@ class FileListPicker(ctk.CTkFrame):
         self.add_paths(self.tk.splitlist(event.data))
 
     def add_files(self) -> None:
-        self.add_paths(filedialog.askopenfilenames(filetypes=self.filetypes()))
+        self.add_paths(_open_file_dialog("open", multiple=True, filetypes=self.filetypes()))
 
     def add_paths(self, paths) -> None:
         for path in paths:
@@ -1300,7 +1390,33 @@ class VpnConfiguratorApp(ctk.CTk):
 def run_gui() -> None:
     ctk.set_appearance_mode("system")
     ctk.set_default_color_theme("blue")
+
     app = VpnConfiguratorApp()
+
+    if IS_LINUX:
+        try:
+            app.tk.call("encoding", "system", "utf-8")
+        except Exception:
+            pass
+
+        available_fonts = set(tkfont.families())
+        chosen_font = next(
+            (f for f in ("Noto Sans", "Adwaita Sans", "Liberation Sans") if f in available_fonts),
+            "TkDefaultFont",
+        )
+
+        for font_name in ("TkDefaultFont", "TkTextFont", "TkMenuFont", "TkHeadingFont", "TkCaptionFont"):
+            try:
+                tkfont.nametofont(font_name).configure(family=chosen_font, size=10)
+            except Exception:
+                pass
+
+        menu_font = (chosen_font, 11)
+        app.language_menu.configure(values=list(LANGUAGE_NAMES.values()), font=(chosen_font, 12))
+        app.language_menu._dropdown_menu.configure(font=menu_font)
+        app.theme_menu._dropdown_menu.configure(font=menu_font)
+        app.language_menu.set(LANGUAGE_NAMES[language.code])
+
     app.mainloop()
 
 
